@@ -1,0 +1,57 @@
+# 复古版：用 clio.html32 把全站转成 HTML 3.2 + GIF（无脚本、无 CSS），给 System 6/7、Mac OS 8/9 上的
+# Netscape 3/4、IE 3-5 看。产物放在 /retro/ 子目录，原站页面不动。
+# 每次 push 到 main 都会构建，结果存为 artifact「retro」。
+# 设了 SF_USER 和 SF_SSH_KEY 两个 secret 时，再用 rsync 同步到 SourceForge 网站的 htdocs/retro/。
+name: Retro site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retro
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      SF_USER: ${{ secrets.SF_USER }}
+      SF_PROJECT: classicmacs
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install ffmpeg, clio.html32 and Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npm install --prefix "$RUNNER_TEMP/h32" clio.html32@~0.1.1
+          "$RUNNER_TEMP/h32/node_modules/.bin/playwright" install --with-deps chromium
+
+      - name: Build /retro/
+        run: >
+          "$RUNNER_TEMP/h32/node_modules/.bin/clio-html32"
+          --src . --out "$RUNNER_TEMP/retro" --base /retro/ --static-only --check-links
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: retro
+          path: ${{ runner.temp }}/retro
+
+      - name: Sync to SourceForge htdocs/retro/
+        if: env.SF_USER != ''
+        env:
+          SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/sf_key"
+          printf '%s\n' "$SF_SSH_KEY" > "$RUNNER_TEMP/sf_key"
+          rsync -rlt --delete -e "ssh -i $RUNNER_TEMP/sf_key -o StrictHostKeyChecking=accept-new" \
+            "$RUNNER_TEMP/retro/" "$SF_USER@web.sourceforge.net:/home/project-web/$SF_PROJECT/htdocs/retro/"
