@@ -1,0 +1,52 @@
+# GitHub Pages 只发 Content-Type: text/html; charset=utf-8，HTTP 头会盖过页面里的
+# <meta charset="gb2312">，所以 GB2312 页面在 Pages 上必然乱码（Pages 不能自定义头）。
+# 这个 workflow 把仓库内容复制一份、把 HTML 转成 UTF-8，再推到 gh-pages 分支，
+# 让 Pages 从 gh-pages 发布。main 分支仍是 GB2312，供 SourceForge / classicmac.top 使用。
+name: Pages (UTF-8 mirror)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-utf8
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build UTF-8 copy
+        run: |
+          set -e
+          rm -rf _site
+          mkdir _site
+          rsync -a --exclude '.git' --exclude '.github' --exclude '_site' ./ _site/
+          find _site -type f -name '*.html' -print0 | while IFS= read -r -d '' f; do
+            iconv -f GB18030 -t UTF-8 "$f" > "$f.tmp"
+            mv "$f.tmp" "$f"
+            sed -i -e 's/charset=gb2312/charset=utf-8/gi' \
+                   -e 's/charset="gb2312"/charset="utf-8"/gi' "$f"
+          done
+          touch _site/.nojekyll
+          # 如果不想把大文件发布到 Pages，可在这里排除：
+          # rm -rf _site/downloads
+
+      - name: Push UTF-8 copy to gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          cd _site
+          git init -b gh-pages
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "UTF-8 mirror of ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
